@@ -8,6 +8,8 @@ A fictional workstation exhibits a suspicious DNS lookup, executable-like HTTP d
 
 ## Run the lab
 
+Save the Markdown report separately from the capture. A destination that refers to the capture or cannot be written returns status 2.
+
 Rebuild the evidence file:
 
 ```bash
