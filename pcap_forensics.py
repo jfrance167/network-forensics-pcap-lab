@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import os
+import stat
 import re
 import struct
 import unicodedata
@@ -13,7 +15,7 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Sequence
+from typing import Iterable, Sequence
 
 
 MAX_PACKET_BYTES = 1_048_576
@@ -303,6 +305,22 @@ def _json_default(value: object) -> str:
     raise TypeError(f"unsupported JSON value: {type(value).__name__}")
 
 
+def _write_report(path: Path, content: str, inputs: Iterable[Path]) -> None:
+    """Check the opened destination before truncation, including hard-link aliases."""
+    protected = [source.stat() for source in inputs]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(
+        path, "w", encoding="utf-8",
+        opener=lambda name, flags: os.open(name, flags & ~os.O_TRUNC),
+    ) as stream:
+        info = os.fstat(stream.fileno())
+        if any(os.path.samestat(info, source) for source in protected):
+            raise ValueError("report must not overwrite an input file")
+        if stat.S_ISREG(info.st_mode):
+            stream.truncate(0)
+        stream.write(content)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("capture", type=Path)
@@ -316,8 +334,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: {exc}")
         return 2
     if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(render_markdown(investigation, args.capture.name), encoding="utf-8")
+        try:
+            _write_report(args.output, render_markdown(investigation, args.capture.name), (args.capture,))
+        except (OSError, ValueError) as exc:
+            print(f"error: {exc}")
+            return 2
     if args.format == "json":
         print(json.dumps(asdict(investigation), indent=2, sort_keys=True, default=_json_default))
     else:
